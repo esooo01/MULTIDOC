@@ -45,6 +45,7 @@ NAV_ITEMS: tuple[NavItem, ...] = (
     NavItem("multi_analysis", "Çoklu Belge Analizi", "⫠", "ANALİZ MOTORLARI", "active", "Aktif"),
     NavItem("inconsistency", "Tutarsızlık Tespiti", "△", "ANALİZ MOTORLARI", "active", "Aktif"),
     NavItem("risk", "Risk Analizi", "◈", "ANALİZ MOTORLARI", "active", "Aktif"),
+    NavItem("legal", "Hukuki İnceleme", "§", "ANALİZ MOTORLARI", "active", "Aktif"),
     NavItem("graph", "Bilgi Ağı", "◎", "ANALİZ MOTORLARI", "active", "Aktif"),
     NavItem("version_diff", "Sürüm Karşılaştırma", "⇄", "ANALİZ MOTORLARI", "active", "Aktif"),
     NavItem("reports", "Analiz Raporları", "▧", "ÇIKTI & YÖNETİM", "active", "Aktif"),
