@@ -1,0 +1,35 @@
+# Ortam değişkenleri ve gizli anahtarlar
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Sanal ortamlar
+.venv/
+venv/
+env/
+
+# Uygulama verileri, veritabanı, yüklenen belgeler ve loglar
+data/uploads/*
+data/reports/*
+data/logs/*
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.sqlite
+data/*.sqlite3
+!data/.gitkeep
+
+# IDE / İşletim sistemi
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
