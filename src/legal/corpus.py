@@ -152,36 +152,215 @@ def import_law_pdf(db_path: Path, pdf_path: Path, law_no: str) -> ImportResult:
     return ImportResult(law_no, meta["title"], len(articles), digest, str(pdf_path), imported_at)
 
 
-def search_articles(db_path: Path, query: str, limit: int = 10) -> list[dict[str, str]]:
-    """FTS5 araması; kullanıcı sorgusundaki FTS operatörlerini güvenli biçimde tırnaklar."""
+_SEARCH_STOP_WORDS = {
+    "nedir", "nasıl", "nasil", "için", "icin", "ile", "veya", "midir", "mıdır",
+    "olan", "olur", "olabilir", "hangi", "zaman", "gibi", "daha", "ben", "bir",
+    "kaç", "kac", "var", "mi", "mı", "mu", "mü", "en", "ne", "bu", "şu",
+    "su", "da", "de", "göre", "gore", "sayılı", "sayili", "kanun", "kanunu", "türk", "borçlar", "türkçede",
+    "kanununa", "kanunun", "kanununda", "iş", "is", "madde", "maddesi", "hükmü",
+    "hükmünde", "hukum", "hukumde", "olarak", "üzere", "uzere", "kadar",
+    "edilir", "edilmesi", "sayilan", "yılında", "yilinda", "tarihinde", "tarihli",
+}
+
+_TURKISH_NUMBER_WORDS = (
+    "sıfır|bir|iki|üç|dört|beş|altı|yedi|sekiz|dokuz|on|onbir|oniki|"
+    "onüç|ondört|onbeş|onaltı|onyedi|onsekiz|ondokuz|yirmi|otuz|kırk|"
+    "elli|altmış|yetmiş|seksen|doksan|yüz|bin"
+)
+
+
+def _fold_search_text(value: str) -> str:
+    """Türkçe büyük/küçük I dönüşümünü koruyarak arama metnini sadeleştirir."""
+    return value.replace("İ", "i").replace("I", "ı").lower()
+
+
+def _search_terms(query: str) -> list[str]:
+    terms = []
+    for token in re.findall(r"[0-9]+|[a-zçğıöşü]+", _fold_search_text(query)):
+        if token.isdigit() or len(token) < 2 or token in _SEARCH_STOP_WORDS:
+            continue
+        if token not in terms:
+            terms.append(token)
+    return terms
+
+
+def _detect_quantity_intent(query: str) -> tuple[str | None, str | None]:
+    """Soruda süre/miktar sınırı soruluyorsa birim ve yön bilgisini çıkarır."""
+    folded = _fold_search_text(query)
+    unit_match = re.search(r"\b(ay|yıl|yil|gün|gun|hafta|saat|haftalık|yıllık)\b", folded)
+    if not unit_match:
+        return None, None
+    unit = unit_match.group(1)
+    if unit == "yil":
+        unit = "yıl"
+    elif unit == "gun":
+        unit = "gün"
+    direction = None
+    if re.search(r"en\s+fazla|en\s+çok|azami|üst\s+sınır|ust\s+sinir|aşamaz|asamaz", folded):
+        direction = "max"
+    elif re.search(r"en\s+az|asgari|alt\s+sınır|alt\s+sinir|minimum", folded):
+        direction = "min"
+    return unit, direction
+
+
+def _has_numeric_limit_evidence(text: str, unit: str, direction: str) -> bool:
+    """Madde metninin sorulan birim için sayısal sınır içerip içermediğini denetler."""
+    folded = _fold_search_text(text)
+    number = rf"(?:\d+|{_TURKISH_NUMBER_WORDS})"
+    if unit in {"ay", "hafta", "saat", "gün", "yıl", "haftalık", "yıllık"}:
+        unit_pattern = rf"{re.escape(unit)}"
+    else:
+        return False
+    quantity = re.search(rf"\b{number}\s*{unit_pattern}\b", folded)
+    if not quantity:
+        # Türkçe çekimli biçimler: 'dört aya', 'iki yıldan' vb.
+        quantity = re.search(rf"\b{number}\s*{unit_pattern}(?:a|e|ı|i|u|ü|dan|den|tan|ten)?\b", folded)
+    if not quantity:
+        return False
+    if direction == "max":
+        return bool(re.search(r"en\s+çok|en\s+fazla|azami|kadar|aşamaz|asamaz|geçemez|gecemez|üst sınır|ust sinir", folded))
+    if direction == "min":
+        return bool(re.search(r"en\s+az|asgari|alt sınır|alt sinir|az\s+olamaz", folded))
+    return True
+
+
+def search_articles(db_path: Path, query: str, limit: int = 10) -> list[dict[str, object]]:
+    """İlgililik puanlı FTS5 araması ve temel anlamsal/biçimsel filtreler.
+
+    Açıkça belirtilen kanun ve madde numarası filtre olarak kullanılır. Çok
+    kelimeli sorularda tek bir genel kelimenin sonuçları doldurması engellenir.
+    Süre/miktar sınırı sorularında ise kaynak maddenin aynı birim için sayısal
+    sınır ve sınır ifadesi içermesi aranır.
+    """
     if not query or not query.strip():
         return []
     if limit < 1 or limit > 100:
         raise ValueError("limit 1 ile 100 arasında olmalıdır")
-    stop_words = {
-        "nedir", "nasıl", "için", "ile", "veya", "midir", "mıdır", "kadar",
-        "olan", "olur", "hangi", "zaman", "gibi", "daha", "ben", "bir", "kaç",
-        "var", "mi", "mı", "mu", "mü", "en", "ne", "bu", "şu", "da", "de",
-    }
-    terms = list(dict.fromkeys(
-        term.lower()
-        for term in re.findall(r"[\wçğıöşüÇĞİÖŞÜ]+", query)
-        if len(term) > 1 and term.lower() not in stop_words
-    ))
-    if not terms:
+    if not db_path.is_file():
         return []
-    # Doğal dil sorularında her kelimenin madde metninde bulunmasını şart koşmak
-    # çoğu zaman sonuç vermediği için OR kullanılır; BM25 en ilgili kayıtları öne alır.
-    match_query = " OR ".join(f'"{term.replace(chr(34), chr(34)*2)}"' for term in terms)
+
+    folded_query = _fold_search_text(query)
+    law_filter = next(
+        (law_no for law_no in LAW_METADATA if re.search(rf"\b{law_no}\b", folded_query)),
+        None,
+    )
+    # Bilinmeyen bir numara ancak açıkça '... sayılı Kanun' biçiminde yazılmışsa
+    # kanun filtresi kabul edilir; tarih/yıl gibi sayıları yanlışlıkla kanun sanma.
+    unknown_law = re.search(
+        r"\b(\d{4,6})\s+sayılı\s+kanun(?:u|a|da|dan|unun|unda)?\b",
+        folded_query,
+    )
+    if not law_filter and unknown_law:
+        return []
+
+    article_match = re.search(r"\bmadde(?:si)?\s*(\d+(?:\s*/\s*[A-Z])?)", query, re.IGNORECASE)
+    article_filter = re.sub(r"\s+", " ", article_match.group(1)).strip() if article_match else None
+
+    terms = _search_terms(query)
+    if not terms and not article_filter:
+        return []
+
     with sqlite3.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
-        rows = conn.execute(
+        if article_filter:
+            sql = (
+                "SELECT a.law_no,a.article_no,a.article_text,l.title "
+                "FROM law_articles a JOIN laws l ON l.law_no=a.law_no "
+                "WHERE upper(a.article_no)=upper(?) OR upper(a.article_no) LIKE upper(?)"
+            )
+            params: list[object] = [article_filter, f"% {article_filter}"]
+            if law_filter:
+                sql += " AND a.law_no=?"
+                params.append(law_filter)
+            sql += " LIMIT ?"
+            params.append(limit)
+            rows = conn.execute(sql, params).fetchall()
+            if rows:
+                return [dict(row, relevance_score=1.0, matched_terms="açık madde atfı") for row in rows]
+
+        if not terms:
+            return []
+        # Dört ve üzeri harfli sorgu terimlerinde FTS5 önek araması, Türkçe
+        # çekim eklerini (örn. 'yasağı' -> 'yasağının') kısmen karşılar.
+        match_query = " OR ".join(
+            f'"{term.replace(chr(34), chr(34) * 2)}"*' if len(term) >= 4
+            else f'"{term.replace(chr(34), chr(34) * 2)}"'
+            for term in terms
+        )
+        sql = (
             "SELECT f.law_no,f.article_no,f.article_text,l.title "
             "FROM law_articles_fts f JOIN laws l ON l.law_no=f.law_no "
-            "WHERE law_articles_fts MATCH ? "
-            "ORDER BY bm25(law_articles_fts) LIMIT ?", (match_query, limit)
-        ).fetchall()
-    return [dict(row) for row in rows]
+            "WHERE law_articles_fts MATCH ?"
+        )
+        params = [match_query]
+        if law_filter:
+            sql += " AND f.law_no=?"
+            params.append(law_filter)
+        sql += " ORDER BY bm25(law_articles_fts) LIMIT ?"
+        params.append(min(max(limit * 40, 200), 2000))
+        candidates = conn.execute(sql, params).fetchall()
+
+        doc_count = conn.execute("SELECT COUNT(*) FROM law_articles").fetchone()[0] or 1
+        document_frequency: dict[str, int] = {}
+        for term in terms:
+            try:
+                document_frequency[term] = conn.execute(
+                    "SELECT COUNT(*) FROM law_articles_fts WHERE law_articles_fts MATCH ?",
+                    ((f'"{term}"*' if len(term) >= 4 else f'"{term}"'),),
+                ).fetchone()[0]
+            except sqlite3.OperationalError:
+                document_frequency[term] = doc_count
+
+    import math
+    idf = {
+        term: 1.0 + math.log((doc_count + 1) / (document_frequency[term] + 1))
+        for term in terms
+    }
+    rare_order = sorted(terms, key=lambda term: (document_frequency[term], -len(term)))
+    rare_terms = set(rare_order[:2])
+    anchor_term = rare_order[0] if rare_order else None
+    quantity_unit, quantity_direction = _detect_quantity_intent(query)
+
+    ranked: list[tuple[float, dict[str, str]]] = []
+    for row in candidates:
+        body = _fold_search_text(str(row["article_text"]))
+        body_tokens = set(re.findall(r"[a-zçğıöşü]+", body))
+        matched = [
+            term for term in terms
+            if term in body_tokens or (len(term) >= 4 and any(token.startswith(term) for token in body_tokens))
+        ]
+        if not matched:
+            continue
+        minimum_matches = 1 if len(terms) == 1 else max(2, (len(terms) + 2) // 3)
+        if len(matched) < minimum_matches:
+            continue
+        if len(terms) >= 3:
+            # En nadir terim, sorunun asıl konusunu temsil eden bağlantı noktasıdır.
+            # Örn. 'deneme süresi ... ay' sorgusunda yalnızca 'ay' kelimesini içeren
+            # ücret/izin maddeleri böylece sonuçlara giremez.
+            if anchor_term and anchor_term not in matched and not (set(matched) & (rare_terms - {anchor_term})):
+                continue
+            if anchor_term and document_frequency[anchor_term] <= max(30, int(doc_count * 0.15)) and anchor_term not in matched:
+                continue
+        if quantity_unit and quantity_direction:
+            if not _has_numeric_limit_evidence(body, quantity_unit, quantity_direction):
+                continue
+
+        phrase_hits = sum(
+            1 for left, right in zip(terms, terms[1:]) if f"{left} {right}" in body
+        )
+        coverage = len(matched) / len(terms)
+        term_weight = sum(idf[term] for term in matched)
+        score = term_weight + (coverage * 2.0) + (phrase_hits * 2.5)
+        if quantity_unit and quantity_direction:
+            score += 4.0
+        result = dict(row)
+        result["relevance_score"] = round(score, 4)
+        result["matched_terms"] = ", ".join(matched)
+        ranked.append((score, result))
+
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    return [item[1] for item in ranked[:limit]]
 
 
 def corpus_status(db_path: Path) -> list[dict[str, object]]:
