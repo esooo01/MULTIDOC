@@ -206,6 +206,7 @@ class TestUIConstantsAndCharts(unittest.TestCase):
             "Tutarsızlık Tespiti",
             "Risk Analizi",
             "Hukuki İnceleme",
+            "Hukuki Asistan",
             "Bilgi Ağı",
             "Sürüm Karşılaştırma",
             "Analiz Raporları",
