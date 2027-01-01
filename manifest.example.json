@@ -1,0 +1,16 @@
+{
+  "documents": [
+    {
+      "document_key": "kanun:4857",
+      "document_type": "Kanun",
+      "title": "4857 Sayılı İş Kanunu",
+      "official_number": "4857",
+      "publisher": "Türkiye Cumhuriyeti Resmî kaynağı",
+      "source_url": "https://www.mevzuat.gov.tr/",
+      "publication_date": "2003-06-10",
+      "effective_date": "2003-06-10",
+      "repeal_date": null,
+      "local_path": "mevzuat/inbox/4857.pdf"
+    }
+  ]
+}
