@@ -48,7 +48,7 @@ class RiskService:
         self._missing = missing_item_repo
 
     def analyze(self, document_ids: list[str], template: str | None = None) -> tuple[RiskAssessment, list[RiskRow]]:
-        documents = self._comparison.load_documents(document_ids)
+        documents = self._comparison.load_documents(document_ids, minimum=1)
         rows: list[RiskRow] = []
         findings: list[Finding] = []
         missing: list[MissingItem] = []

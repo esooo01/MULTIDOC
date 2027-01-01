@@ -64,9 +64,9 @@ class ComparisonService:
             self._findings.add_many(run.id, result.findings)
         return result
 
-    def load_documents(self, document_ids: list[str]) -> list[DocumentContent]:
+    def load_documents(self, document_ids: list[str], minimum: int = MIN_DOCUMENTS) -> list[DocumentContent]:
         """Seçilen belgelerin içeriğini yükler; eksik bilgi çıkarımlarını tamamlar."""
-        ids = self._check_ids(document_ids)
+        ids = self._check_ids(document_ids, minimum)
         for document_id in ids:
             if not self._archive.get_entities(document_id):
                 self._archive.extract_entities(document_id)
@@ -88,10 +88,10 @@ class ComparisonService:
         )
 
     @staticmethod
-    def _check_ids(document_ids: list[str]) -> list[str]:
+    def _check_ids(document_ids: list[str], minimum: int = MIN_DOCUMENTS) -> list[str]:
         ids = list(dict.fromkeys(document_ids))
-        if not MIN_DOCUMENTS <= len(ids) <= MAX_DOCUMENTS:
-            raise AppError(f"{MIN_DOCUMENTS}-{MAX_DOCUMENTS} arasında belge seçin.")
+        if not minimum <= len(ids) <= MAX_DOCUMENTS:
+            raise AppError(f"{minimum}-{MAX_DOCUMENTS} arasında belge seçin.")
         return ids
 
     def detect(self, document_ids: list[str]) -> list[Issue]:
