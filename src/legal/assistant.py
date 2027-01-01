@@ -1,72 +1,77 @@
-"""Hukuki Asistan: 3 kanunda madde arama ve şablondan Word taslağı. Hukuki görüş değildir."""
+"""Hukuki Asistan: yerel mevzuat korpusunda arama ve Word taslağı üretimi.
+
+Bu modül yalnızca projeye eklenmiş kaynakları arar. Kapsamın tüm Türk mevzuatını
+ içerdiğini veya çıktının hukuki görüş olduğunu iddia etmez.
+"""
 
 from __future__ import annotations
 
-import math
-import re
-from functools import lru_cache
 from io import BytesIO
+from pathlib import Path
 
 from docx import Document
 
-from src.legal.checker import LAW_NAMES, _fold, _law_text
+from src.legal.checker import LAW_NAMES
+from src.legal.corpus import corpus_status, import_project_pdfs, search_articles
 
-_STOP = {"nedir", "nasıl", "için", "ile", "veya", "midir", "mıdır", "kadar", "olan", "olur",
-         "hangi", "zaman", "gibi", "daha", "ben", "bir", "kaç", "var"}
-
-
-def _stems(text: str) -> list[str]:
-    # Türkçe ekleri kabaca atmak için kelimenin ilk 5 harfi alınır.
-    return [w[:5] for w in re.findall(r"[a-zçğıöşü]+", _fold(text)) if len(w) > 2 and w not in _STOP]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CORPUS_DB = PROJECT_ROOT / "data" / "mevzuat.db"
 
 
-@lru_cache(maxsize=1)
-def articles() -> tuple[tuple[str, str, str], ...]:
-    """(kanun no, madde no, metin) listesi."""
-    result = []
-    for law in LAW_NAMES:
-        text = _law_text(law)
-        heads = list(re.finditer(r"(?im)^\s*(?:ek |geçici )?madde\s+(\d+)\s*[-–]", text))
-        for head, following in zip(heads, heads[1:] + [None]):
-            body = text[head.start(): following.start() if following else len(text)]
-            number = head[0].strip().rstrip("-– ")
-            result.append((law, number, " ".join(body.split())))
-    return tuple(result)
+def _ensure_corpus_ready() -> None:
+    """İlk kullanımda veya veritabanında eksik kaynak varsa PDF'lerden oluşturur."""
+    status = corpus_status(CORPUS_DB)
+    expected_sources = {
+        path.stem for path in (PROJECT_ROOT / "mevzuat").glob("*.pdf")
+        if path.stem.isdigit()
+    }
+    loaded_laws = {str(row["law_no"]) for row in status}
+    if not CORPUS_DB.exists() or expected_sources - loaded_laws:
+        imported = import_project_pdfs(PROJECT_ROOT, CORPUS_DB)
+        if not imported:
+            raise RuntimeError(
+                "Mevzuat veri tabanı oluşturulamadı. Proje kökündeki mevzuat/ "
+                "klasöründe desteklenen PDF kaynakları bulunamadı."
+            )
+        status = corpus_status(CORPUS_DB)
+    if not status:
+        raise RuntimeError("Mevzuat veri tabanında aranabilir madde kaydı bulunamadı.")
 
 
 def search(question: str, limit: int = 8) -> list[tuple[str, str, str]]:
-    terms = set(_stems(question))
-    docs = [(a, _stems(a[2])) for a in articles()]
-    if not terms or not docs:
+    """Mevzuat SQLite/FTS5 veri tabanında arar.
+
+    Dönüş biçimi mevcut Streamlit arayüzüyle uyumludur:
+    (mevzuat numarası, madde numarası, madde metni).
+    """
+    if not question or not question.strip():
         return []
-    weight = {t: math.log(1 + len(docs) / (1 + sum(t in d for _, d in docs))) for t in terms}
-    average = sum(len(d) for _, d in docs) / len(docs)
-    scored = []
-    for article, words in docs:
-        score = 0.0
-        for term in terms:
-            count = words.count(term)
-            if count:
-                score += weight[term] * count * 2.2 / (count + 1.2 * (0.25 + 0.75 * len(words) / average))
-        if score:
-            scored.append((score, article))
-    scored.sort(key=lambda row: -row[0])
-    return [article for _, article in scored[:limit]]
+    _ensure_corpus_ready()
+    rows = search_articles(CORPUS_DB, question, limit=limit)
+    return [
+        (str(row["law_no"]), str(row["article_no"]), str(row["article_text"]))
+        for row in rows
+    ]
 
 
 SYSTEM_PROMPT = (
-    "Yalnızca verilen kanun maddelerine dayanarak Türkçe, sade ve kısa cevap ver. "
-    "Her bilginin yanında kanun adını ve madde numarasını yaz. Maddeler soruyu "
-    "cevaplamıyorsa bunu açıkça söyle; tahmin yürütme."
+    "Yalnızca verilen mevzuat maddelerine dayanarak Türkçe, sade ve kısa cevap ver. "
+    "Her hukuki iddianın yanında mevzuat adını ve madde numarasını belirt. "
+    "Kaynak maddeler soruyu cevaplamıyorsa bunu açıkça söyle; tahmin yürütme, "
+    "başka madde veya karar uydurma. Verilen metinlerin yürürlük durumunun ayrıca "
+    "doğrulanması gerektiğini belirt."
 )
 
 
 def build_prompt(question: str, found) -> str:
-    sources = "\n\n".join(f"[{LAW_NAMES[law]} - {no}] {text}" for law, no, text in found)
-    return f"SORU: {question}\n\nKANUN MADDELERİ:\n{sources}"
+    sources = "\n\n".join(
+        f"[{LAW_NAMES.get(law, f'{law} sayılı mevzuat')} - {number}] {text}"
+        for law, number, text in found
+    )
+    return f"SORU: {question}\n\nSAĞLANAN MEVZUAT KAYNAKLARI:\n{sources}"
 
 
-# Dava türü -> arabuluculuk dava şartı mı
+# Dava türü -> arabuluculuk dava şartı mı (mevcut deneme arayüzünün seçenekleri)
 CASE_TYPES = {
     "İşçi alacağı / işe iade": True,
     "Ticari alacak": True,
@@ -85,7 +90,9 @@ def build_docx(title: str, heading: str, sections: list[tuple[str, str]], signer
             paragraph = document.add_paragraph()
             paragraph.add_run(f"{label}: ").bold = True
             paragraph.add_run(body.strip())
-    document.add_paragraph(f"\nTarih: ....../....../......\nAd Soyad: {signer}\nİmza:").alignment = 2
+    document.add_paragraph(
+        f"\nTarih: ....../....../......\nAd Soyad: {signer}\nİmza:"
+    ).alignment = 2
     buffer = BytesIO()
     document.save(buffer)
     return buffer.getvalue()

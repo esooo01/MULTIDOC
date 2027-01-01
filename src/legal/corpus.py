@@ -158,16 +158,28 @@ def search_articles(db_path: Path, query: str, limit: int = 10) -> list[dict[str
         return []
     if limit < 1 or limit > 100:
         raise ValueError("limit 1 ile 100 arasında olmalıdır")
-    terms = [term for term in re.findall(r"[\wçğıöşüÇĞİÖŞÜ]+", query) if len(term) > 1]
+    stop_words = {
+        "nedir", "nasıl", "için", "ile", "veya", "midir", "mıdır", "kadar",
+        "olan", "olur", "hangi", "zaman", "gibi", "daha", "ben", "bir", "kaç",
+        "var", "mi", "mı", "mu", "mü", "en", "ne", "bu", "şu", "da", "de",
+    }
+    terms = list(dict.fromkeys(
+        term.lower()
+        for term in re.findall(r"[\wçğıöşüÇĞİÖŞÜ]+", query)
+        if len(term) > 1 and term.lower() not in stop_words
+    ))
     if not terms:
         return []
-    match_query = " AND ".join(f'"{term.replace(chr(34), chr(34)*2)}"' for term in terms)
+    # Doğal dil sorularında her kelimenin madde metninde bulunmasını şart koşmak
+    # çoğu zaman sonuç vermediği için OR kullanılır; BM25 en ilgili kayıtları öne alır.
+    match_query = " OR ".join(f'"{term.replace(chr(34), chr(34)*2)}"' for term in terms)
     with sqlite3.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT f.law_no,f.article_no,f.article_text,l.title "
             "FROM law_articles_fts f JOIN laws l ON l.law_no=f.law_no "
-            "WHERE law_articles_fts MATCH ? LIMIT ?", (match_query, limit)
+            "WHERE law_articles_fts MATCH ? "
+            "ORDER BY bm25(law_articles_fts) LIMIT ?", (match_query, limit)
         ).fetchall()
     return [dict(row) for row in rows]
 
