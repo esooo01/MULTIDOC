@@ -10,6 +10,7 @@ from src.legal.assistant import (
     CASE_TYPES, SYSTEM_PROMPT, build_docx, build_prompt, search,
 )
 from src.legal.checker import LAW_NAMES, MEVZUAT_DATE
+from src.legal.verifier import verify_answer_citations
 from src.services.container import ApplicationContainer
 from src.ui.components import render_page_header
 
@@ -46,14 +47,41 @@ def _render_question(container: ApplicationContainer) -> None:
     if llm.is_available:
         try:
             with st.spinner("Cevap hazırlanıyor..."):
-                st.write(llm.analyze_text(SYSTEM_PROMPT, build_prompt(question, found)))
-            st.caption("Yapay zekâ cevabı hatalı olabilir; aşağıdaki madde metniyle karşılaştırın.")
+                answer = llm.analyze_text(SYSTEM_PROMPT, build_prompt(question, found))
+            st.markdown(answer)
+            report = verify_answer_citations(answer, found, LAW_NAMES)
+            with st.expander("Kaynak atıf kontrolü", expanded=True):
+                if report.status == "source_ids_verified":
+                    st.success(
+                        f"Cevaptaki {report.verified_count} mevzuat atfı, asistana verilen kaynak maddelerle eşleşti."
+                    )
+                    st.caption(
+                        "Bu kontrol yalnızca kanun/madde kimliklerini ve uzun doğrudan alıntıları denetler; "
+                        "hukuki yorumun doğruluğunu veya mevzuatın güncelliğini kanıtlamaz."
+                    )
+                elif report.status == "missing_citations":
+                    st.error(
+                        "Yanıtta açık bir madde atfı bulunamadı. Bu nedenle cevap kaynak atfı bakımından doğrulanamadı. "
+                        "Yanıtı doğrulanmış hukuki bilgi olarak kabul etmeyin."
+                    )
+                else:
+                    st.warning(
+                        f"{report.unverified_count} atıf, asistana verilen kaynaklarla eşleşmedi veya belirsiz. "
+                        "Yanıt uzman kontrolü olmadan kullanılmamalıdır."
+                    )
+                    for citation in report.citations:
+                        if not citation.verified:
+                            st.write(f"- {citation.reference}: {citation.detail}")
+                if report.unsupported_quotes:
+                    st.error("Aşağıdaki uzun alıntılar sağlanan madde metinlerinde aynen bulunamadı:")
+                    for quote in report.unsupported_quotes:
+                        st.write(f"- “{quote}”")
         except AIProviderError:
             st.error("Yapay zekâ cevabı alınamadı. İlgili maddeler aşağıda.")
     else:
         st.info("Yapay zekâ bağlı değil; ilgili olabilecek maddeler listeleniyor.")
     for law, number, text in found:
-        with st.expander(f"{LAW_NAMES[law]} — {number}"):
+        with st.expander(f"{LAW_NAMES.get(law, law)} — {number}"):
             st.text(text)
 
 
