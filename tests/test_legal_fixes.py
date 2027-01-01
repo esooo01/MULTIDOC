@@ -70,3 +70,11 @@ def test_only_approved_legislation_is_published(tmp_path: Path):
     site = tmp_path / "site.db"
     assert load_published(tmp_path, site) == 1
     assert load_published(tmp_path, site) == 0
+
+
+def test_reference_inside_source_article_is_not_flagged():
+    sources = [("4857", "Madde 41", "Madde 41 - 42 ve 43 üncü maddelerde sayılan hallerde ücret artırılır.")]
+    answer = "42 ve 43 üncü maddelerinde sayılan hallerde artırılır (İş Kanunu - Madde 41)."
+    assert verify_answer_citations(answer, sources).status == "source_ids_verified"
+    wrong = "İş Kanunu madde 43 uyarınca (İş Kanunu - Madde 41)."
+    assert verify_answer_citations(wrong, sources).status == "needs_review"

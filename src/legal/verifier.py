@@ -226,9 +226,17 @@ def verify_answer_citations(
     parsed, marker_present = _parse_citations(
         answer or "", {law for law, _ in source_keys}, law_names
     )
+    # Kaynak maddenin kendi içinde andığı maddeler (ör. m.41 içinde "42 ve 43 üncü
+    # maddeler"): cevapta kanun adı verilmeden tekrar edilirse yeni bir atıf sayılmaz.
+    cross_refs = {
+        article for text in source_texts
+        for _, article, _ in _parse_citations(text, set(), None)[0]
+    }
     citation_checks: list[CitationCheck] = []
     for law_no, article_no, reference in parsed:
         resolved_law = law_no
+        if resolved_law is None and article_no not in article_to_laws and article_no in cross_refs:
+            continue
         if resolved_law is None:
             matching_laws = article_to_laws.get(article_no, set())
             if len(matching_laws) == 1:
