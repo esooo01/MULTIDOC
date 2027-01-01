@@ -22,10 +22,10 @@ _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORE
 
 _DEFAULT_OPENAI_BASE = "https://api.openai.com/v1"
 _DEFAULT_OPENAI_LLM_MODEL = "gpt-4o-mini"
-_DEFAULT_OPENAI_EMBED_MODEL = "gemini-embedding-2"
+_DEFAULT_OPENAI_EMBED_MODEL = "text-embedding-3-small"
 _DEFAULT_GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
 _DEFAULT_GEMINI_LLM_MODEL = "gemini-3.5-flash-lite"
-_DEFAULT_GEMINI_EMBED_MODEL = "text-embedding-004"
+_DEFAULT_GEMINI_EMBED_MODEL = "gemini-embedding-2"
 _DEFAULT_OLLAMA_BASE = "http://localhost:11434"
 
 
