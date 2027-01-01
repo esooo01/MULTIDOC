@@ -17,6 +17,7 @@ import pymupdf
 
 SCHEMA_VERSION = 1
 LAW_METADATA = {
+    "1475": {"title": "Eski İş Kanunu (yalnız 14. madde yürürlükte)", "short_title": "1475 sayılı İş Kanunu"},
     "4857": {"title": "İş Kanunu", "short_title": "4857 sayılı İş Kanunu"},
     "6098": {"title": "Türk Borçlar Kanunu", "short_title": "6098 sayılı Türk Borçlar Kanunu"},
     "6502": {"title": "Tüketicinin Korunması Hakkında Kanun", "short_title": "6502 sayılı Kanun"},
@@ -316,7 +317,8 @@ def search_articles(db_path: Path, query: str, limit: int = 10) -> list[dict[str
         term: 1.0 + math.log((doc_count + 1) / (document_frequency[term] + 1))
         for term in terms
     }
-    rare_order = sorted(terms, key=lambda term: (document_frequency[term], -len(term)))
+    # Korpusta hiç geçmeyen kelime (df=0) tüm sonuçları elememeli.
+    rare_order = sorted([t for t in terms if document_frequency[t]], key=lambda term: (document_frequency[term], -len(term)))
     rare_terms = set(rare_order[:2])
     anchor_term = rare_order[0] if rare_order else None
     quantity_unit, quantity_direction = _detect_quantity_intent(query)

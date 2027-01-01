@@ -17,6 +17,7 @@ import pymupdf
 MEVZUAT_DIR = Path(__file__).resolve().parents[2] / "mevzuat"
 MEVZUAT_DATE = "28.12.2026"
 LAW_NAMES = {
+    "1475": "1475 sayılı İş Kanunu",
     "6098": "Türk Borçlar Kanunu",
     "4857": "İş Kanunu",
     "6502": "Tüketicinin Korunması Hakkında Kanun",

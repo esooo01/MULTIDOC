@@ -11,6 +11,8 @@ from docx import Document
 from src.legal.checker import LAW_NAMES
 from src.legal.corpus import corpus_status, import_project_pdfs, search_articles
 from src.legal.approved_legislation import format_search_result, search_approved_legislation
+from src.legal.publish import load_published
+from src.legal.topics import topic_articles
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CORPUS_DB = PROJECT_ROOT / "data" / "mevzuat.db"
@@ -29,6 +31,7 @@ def _legacy_corpus_status() -> list[dict]:
 
 def _ensure_corpus_ready() -> None:
     """İlk kullanımda veya veritabanında eksik kaynak varsa PDF'lerden oluşturur."""
+    load_published(PROJECT_ROOT, CORPUS_DB)
     status = _legacy_corpus_status()
     expected_sources = {
         path.stem for path in (PROJECT_ROOT / "mevzuat").glob("*.pdf")
@@ -65,20 +68,52 @@ def _has_approved_archive() -> bool:
         return False
 
 
+def _topic_rows(question: str) -> list[tuple[str, str, str]]:
+    """Konu eşlemesindeki maddeleri veri tabanından okur (yüklü olmayanlar atlanır)."""
+    rows = []
+    with sqlite3.connect(CORPUS_DB) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='law_articles'").fetchone():
+            return []
+        for law, number in topic_articles(question):
+            row = conn.execute(
+                "SELECT article_no, article_text FROM law_articles "
+                "WHERE law_no=? AND lower(article_no)=?", (law, f"madde {number}")
+            ).fetchone()
+            if row:
+                rows.append((law, row[0], row[1]))
+    return rows
+
+
+def missing_laws(question: str) -> list[str]:
+    """Sorunun konusu için gereken ama projede PDF'i olmayan kanunlar."""
+    return sorted({
+        law for law, _ in topic_articles(question)
+        if not (PROJECT_ROOT / "mevzuat" / f"{law}.pdf").is_file()
+    })
+
+
 def search(question: str, limit: int = 8) -> list[tuple[str, str, str]]:
     """Eski üç kanun korpusu + inceleme sonrası onaylanan mevzuatı birlikte arar."""
     if not question or not question.strip():
         return []
     _ensure_corpus_ready()
-    legacy_rows = search_articles(CORPUS_DB, question, limit=limit)
-    approved_rows = search_approved_legislation(CORPUS_DB, question, limit=limit)
+    approved = [format_search_result(row) for row in
+                search_approved_legislation(CORPUS_DB, question, limit=limit)]
 
-    # Onaylı, sürüm bilgisi olan resmî kayıtlar aynı madde için önceliklidir.
-    combined: list[tuple[str, str, str]] = [format_search_result(row) for row in approved_rows]
-    combined.extend(
-        (str(row["law_no"]), str(row["article_no"]), str(row["article_text"]))
-        for row in legacy_rows
-    )
+    def key_of(law: str, number: str) -> tuple[str, str]:
+        return law.casefold(), re.sub(r"\s+", "", number).casefold()
+
+    # Konu maddeleri başta; aynı maddenin onaylı sürümü varsa onun metni kullanılır.
+    newer = {key_of(law, number): (law, number, text) for law, number, text in approved}
+    pinned = [newer.get(key_of(r[0], r[1]), r) for r in _topic_rows(question)]
+    combined = pinned + approved
+    # Konu eşleşmediyse (veya maddesi yüklü değilse) genel kelime araması yapılır.
+    if not pinned and not missing_laws(question):
+        combined += [
+            (str(row["law_no"]), str(row["article_no"]), str(row["article_text"]))
+            for row in search_articles(CORPUS_DB, question, limit=limit)
+        ]
+
     unique: list[tuple[str, str, str]] = []
     seen: set[tuple[str, str]] = set()
     for law, article_no, text in combined:

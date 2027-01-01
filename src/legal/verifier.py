@@ -47,6 +47,7 @@ class VerificationReport:
 
 
 _DEFAULT_LAW_ALIASES: dict[str, tuple[str, ...]] = {
+    "1475": ("1475 sayılı iş kanunu",),
     "4857": ("iş kanunu", "is kanunu"),
     "6098": ("türk borçlar kanunu", "turk borclar kanunu", "tbk"),
     "6502": (
@@ -80,7 +81,7 @@ def _law_alias_map(
     source_laws: set[str], law_names: Mapping[str, str] | None
 ) -> dict[str, str]:
     aliases: dict[str, str] = {}
-    for law_no in source_laws:
+    for law_no in source_laws | set(_DEFAULT_LAW_ALIASES):
         aliases[_fold(law_no)] = law_no
         for alias in _DEFAULT_LAW_ALIASES.get(law_no, ()):
             aliases[_fold(alias)] = law_no
@@ -89,12 +90,39 @@ def _law_alias_map(
     return aliases
 
 
+_ORDINAL = re.compile(
+    r"(\d{1,4})\s*['’]?\s*(?:inci|ıncı|uncu|üncü|nci|ncı|ncu|ncü)\b", re.IGNORECASE
+)
+_NUMBER = (r"\d{1,4}(?!\d)(?:\s*/\s*[a-z]\b)?\.?"
+           r"(?!\s*(?:ay|gün|yıl|hafta|saat|sayılı|tl|%))")
+_LIST = rf"{_NUMBER}(?:\s*(?:,|ve|ile|veya)\s*{_NUMBER})+"
+_MARKER = r"(?:\bmadde\w*|\bm\.|\bmd\.)"
+_LIST_PATTERNS = (
+    re.compile(rf"{_MARKER}\s*(?P<list>{_LIST})", re.IGNORECASE),
+    re.compile(rf"(?P<list>{_LIST})\s*{_MARKER}", re.IGNORECASE),
+)
+
+
+def _list_citations(answer: str, results: list) -> list[tuple[str | None, str, str]]:
+    """'madde 15 ve 99' gibi sayı listelerindeki diğer maddeleri de atıf sayar."""
+    extra = []
+    for pattern in _LIST_PATTERNS:
+        for match in pattern.finditer(answer):
+            numbers = [_canonical_article(n) for n in re.findall(
+                r"\d{1,4}(?:\s*/\s*[a-z]\b)?", match.group("list"), re.IGNORECASE)]
+            law = next((l for l, a, _ in results if l and a in numbers), None)
+            known = {a for l, a, _ in results if l == law}
+            extra += [(law, n, match.group(0).strip()) for n in numbers if n not in known]
+    return extra
+
+
 def _parse_citations(
     answer: str,
     source_laws: set[str],
     law_names: Mapping[str, str] | None,
 ) -> tuple[list[tuple[str | None, str, str]], bool]:
     """Return parsed (law number, article number, displayed reference) tuples."""
+    answer = _ORDINAL.sub(r"\1.", answer)
     folded = _fold(answer)
     aliases = _law_alias_map(source_laws, law_names)
     results: list[tuple[str | None, str, str]] = []
@@ -154,6 +182,7 @@ def _parse_citations(
         article = _canonical_article(match.group("article") or match.group("article2"))
         results.append((None, article, match.group(0).strip()))
 
+    results += _list_citations(answer, results)
     marker_present = bool(marker_pattern.search(answer))
     # Keep unique references in their first-seen order.
     unique: list[tuple[str | None, str, str]] = []

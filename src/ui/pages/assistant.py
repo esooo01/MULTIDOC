@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 import streamlit as st
 
 from src.ai.providers import build_llm_provider
 from src.core.exceptions import AIProviderError
 from src.legal.assistant import (
-    CASE_TYPES, SYSTEM_PROMPT, build_docx, build_prompt, search,
+    CASE_TYPES, CORPUS_DB, PROJECT_ROOT, SYSTEM_PROMPT, build_docx, build_prompt,
+    missing_laws, search,
 )
 from src.legal.checker import LAW_NAMES, MEVZUAT_DATE
+from src.legal.corpus import corpus_status
+from src.legal.legislation_updates import list_update_alerts, run_scheduled_update_check
 from src.legal.verifier import verify_answer_citations
 from src.services.container import ApplicationContainer
 from src.ui.components import render_page_header
@@ -32,14 +37,52 @@ def render_assistant_page(container: ApplicationContainer) -> None:
         _render_question(container)
     with write:
         _render_templates()
+    _render_coverage()
+
+
+def _loaded_laws() -> dict[str, str]:
+    """Yalnızca PDF'i projede olan kanunlar."""
+    return {law: name for law, name in LAW_NAMES.items()
+            if (PROJECT_ROOT / "mevzuat" / f"{law}.pdf").is_file()}
+
+
+def _render_coverage() -> None:
+    with st.expander("Mevzuat kapsamı ve güncellik"):
+        counts = {}
+        if CORPUS_DB.exists():
+            try:
+                counts = {row["law_no"]: row["article_count"] for row in corpus_status(CORPUS_DB)}
+            except sqlite3.OperationalError:
+                counts = {}  # henüz hiç arama yapılmadı
+        for law, name in LAW_NAMES.items():
+            if law not in _loaded_laws():
+                st.write(f"- {name}: **eklenmedi**")
+            elif law in counts:
+                st.write(f"- {name}: {counts[law]} madde kaydı")
+            else:
+                st.write(f"- {name}: ilk aramada yüklenecek")
+        if st.button("Resmî kaynakları kontrol et"):
+            with st.spinner("Kontrol ediliyor..."):
+                report = run_scheduled_update_check(CORPUS_DB, force=True)
+            failed = sum(1 for c in report["checks"] if c["status"] in ("unavailable", "rejected_redirect"))
+            st.caption(f"{report['checked_count']} kaynak kontrol edildi, {failed} kaynağa erişilemedi.")
+        try:
+            alerts = list_update_alerts(CORPUS_DB)
+        except sqlite3.OperationalError:
+            alerts = []  # kaynak kontrolü hiç çalışmamış
+        for alert in alerts:
+            st.warning(f"{alert['source_name']}: {alert['detail']} ({alert['observed_at'][:10]})")
+        st.caption("Uyarı olmaması mevzuatın güncel olduğunu kanıtlamaz.")
 
 
 def _render_question(container: ApplicationContainer) -> None:
-    st.caption("Kapsam: " + ", ".join(LAW_NAMES.values()) + f" (metinler: {MEVZUAT_DATE}).")
+    st.caption("Kapsam: " + ", ".join(_loaded_laws().values()) + f" (metinler: {MEVZUAT_DATE}).")
     question = st.text_input("Sorunuz", placeholder="Deneme süresi en fazla kaç ay olabilir?")
     if not st.button("Ara", type="primary") or not question.strip():
         return
     found = search(question)
+    for law in missing_laws(question):
+        st.warning(f"Bu konu {LAW_NAMES[law]} kapsamında; bu kanun henüz sisteme eklenmedi.")
     if not found:
         st.info("İlgili madde bulunamadı. Farklı kelimelerle deneyin.")
         return
