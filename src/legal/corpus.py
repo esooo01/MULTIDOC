@@ -6,6 +6,7 @@ Mevzuat kapsamının tamamını temsil ettiği iddiasında bulunmaz.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import sqlite3
 from dataclasses import dataclass
@@ -22,6 +23,24 @@ LAW_METADATA = {
     "6098": {"title": "Türk Borçlar Kanunu", "short_title": "6098 sayılı Türk Borçlar Kanunu"},
     "6502": {"title": "Tüketicinin Korunması Hakkında Kanun", "short_title": "6502 sayılı Kanun"},
 }
+
+# Bilinen adlar; listede olmayan kanun "N sayılı mevzuat" diye görünür.
+KNOWN_TITLES = {
+    "2709": "Türkiye Cumhuriyeti Anayasası", "4721": "Türk Medeni Kanunu",
+    "5237": "Türk Ceza Kanunu", "5271": "Ceza Muhakemesi Kanunu",
+    "6100": "Hukuk Muhakemeleri Kanunu", "2004": "İcra ve İflas Kanunu",
+    "6102": "Türk Ticaret Kanunu", "6698": "Kişisel Verilerin Korunması Kanunu",
+    "2577": "İdari Yargılama Usulü Kanunu", "657": "Devlet Memurları Kanunu",
+}
+
+
+def law_metadata(law_no: str) -> dict[str, str]:
+    title = KNOWN_TITLES.get(law_no)
+    return LAW_METADATA.get(law_no) or {
+        "title": title or f"{law_no} sayılı mevzuat",
+        "short_title": title or f"{law_no} sayılı mevzuat",
+    }
+
 
 # Madde başlıkları PDF metin çıkarımında bazen satır başında, bazen satır sonunda gelir.
 ARTICLE_HEADING = re.compile(
@@ -117,7 +136,7 @@ def initialize_database(db_path: Path) -> None:
 
 
 def import_law_pdf(db_path: Path, pdf_path: Path, law_no: str) -> ImportResult:
-    if law_no not in LAW_METADATA:
+    if not law_no.isdigit():
         raise ValueError(f"Tanımlanmamış kanun numarası: {law_no}")
     raw_text = extract_pdf_text(pdf_path)
     articles = split_articles(law_no, raw_text)
@@ -125,7 +144,7 @@ def import_law_pdf(db_path: Path, pdf_path: Path, law_no: str) -> ImportResult:
         raise ValueError(f"PDF içinden madde başlıkları çıkarılamadı: {pdf_path.name}")
     digest = hashlib.sha256(raw_text.encode("utf-8")).hexdigest()
     imported_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    meta = LAW_METADATA[law_no]
+    meta = law_metadata(law_no)
     initialize_database(db_path)
     with sqlite3.connect(db_path) as conn:
         conn.execute("PRAGMA foreign_keys=ON")
@@ -242,7 +261,8 @@ def search_articles(db_path: Path, query: str, limit: int = 10) -> list[dict[str
 
     folded_query = _fold_search_text(query)
     law_filter = next(
-        (law_no for law_no in LAW_METADATA if re.search(rf"\b{law_no}\b", folded_query)),
+        (law_no for law_no in [*LAW_METADATA, *KNOWN_TITLES,
+                                *(p.stem for p in (db_path.parent.parent / "mevzuat").glob("*.pdf"))] if re.search(rf"\b{law_no}\b", folded_query)),
         None,
     )
     # Bilinmeyen bir numara ancak açıkça '... sayılı Kanun' biçiminde yazılmışsa
@@ -382,8 +402,11 @@ def import_project_pdfs(project_root: Path, db_path: Path | None = None) -> list
     source_dir = project_root / "mevzuat"
     target_db = db_path or project_root / "data" / "mevzuat.db"
     results = []
-    for law_no in sorted(LAW_METADATA):
-        source = source_dir / f"{law_no}.pdf"
-        if source.exists():
-            results.append(import_law_pdf(target_db, source, law_no))
+    for source in sorted(source_dir.glob("*.pdf")):
+        if not source.stem.isdigit():
+            continue
+        try:
+            results.append(import_law_pdf(target_db, source, source.stem))
+        except Exception:  # bozuk veya taranmış tek bir PDF diğerlerini durdurmasın
+            logging.getLogger(__name__).exception("Mevzuat PDF'i aktarılamadı: %s", source.name)
     return results

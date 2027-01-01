@@ -13,7 +13,7 @@ from src.legal.assistant import (
     missing_laws, search,
 )
 from src.legal.checker import LAW_NAMES, MEVZUAT_DATE
-from src.legal.corpus import corpus_status
+from src.legal.corpus import corpus_status, law_metadata
 from src.legal.legislation_updates import list_update_alerts, run_scheduled_update_check
 from src.legal.verifier import verify_answer_citations
 from src.services.container import ApplicationContainer
@@ -32,7 +32,9 @@ def render_assistant_page(container: ApplicationContainer) -> None:
     st.warning(
         "Deneme sürümüdür, gerçek kişisel belge veya bilgi girmeyin. Sonuçlar hukuki görüş değildir."
     )
-    ask, write = st.tabs(["Mevzuata Soru Sor", "Yazışma Hazırla"])
+    chat, ask, write = st.tabs(["Sohbet", "Mevzuata Soru Sor", "Yazışma Hazırla"])
+    with chat:
+        _render_chat(container)
     with ask:
         _render_question(container)
     with write:
@@ -42,8 +44,9 @@ def render_assistant_page(container: ApplicationContainer) -> None:
 
 def _loaded_laws() -> dict[str, str]:
     """Yalnızca PDF'i projede olan kanunlar."""
-    return {law: name for law, name in LAW_NAMES.items()
-            if (PROJECT_ROOT / "mevzuat" / f"{law}.pdf").is_file()}
+    files = sorted((PROJECT_ROOT / "mevzuat").glob("*.pdf"))
+    return {p.stem: LAW_NAMES.get(p.stem) or law_metadata(p.stem)["short_title"]
+            for p in files if p.stem.isdigit()}
 
 
 def _render_coverage() -> None:
@@ -54,8 +57,9 @@ def _render_coverage() -> None:
                 counts = {row["law_no"]: row["article_count"] for row in corpus_status(CORPUS_DB)}
             except sqlite3.OperationalError:
                 counts = {}  # henüz hiç arama yapılmadı
-        for law, name in LAW_NAMES.items():
-            if law not in _loaded_laws():
+        loaded = _loaded_laws()
+        for law, name in {**LAW_NAMES, **loaded}.items():
+            if law not in loaded:
                 st.write(f"- {name}: **eklenmedi**")
             elif law in counts:
                 st.write(f"- {name}: {counts[law]} madde kaydı")
@@ -124,8 +128,52 @@ def _render_question(container: ApplicationContainer) -> None:
     else:
         st.info("Yapay zekâ bağlı değil; ilgili olabilecek maddeler listeleniyor.")
     for law, number, text in found:
-        with st.expander(f"{LAW_NAMES.get(law, law)} — {number}"):
+        with st.expander(f"{_loaded_laws().get(law, law)} — {number}"):
             st.text(text)
+
+
+CHAT_PROMPT = SYSTEM_PROMPT + (
+    " Kullanıcı bir olay anlatıyorsa ve bilgi eksikse, önce en fazla üç kısa soru sor."
+    " Yeterli bilgi olunca istenirse yazı taslağı hazırla; bilmediğin bilgileri [...] bırak."
+)
+
+
+def _render_chat(container: ApplicationContainer) -> None:
+    history = st.session_state.setdefault("legal_chat", [])
+    if history and st.button("Sohbeti temizle"):
+        history.clear()
+    box = st.container()
+    message = st.chat_input("Olayınızı veya sorunuzu yazın")
+    if message:
+        history.append({"role": "user", "content": message})
+        asked = [item["content"] for item in history if item["role"] == "user"]
+        found = search(message) or search(" ".join(asked[-3:]))
+        llm = build_llm_provider(container.config)
+        if not found:
+            reply = "İlgili madde bulunamadı. Olayı farklı kelimelerle anlatır mısınız?"
+        elif not llm.is_available:
+            reply = "Yapay zekâ bağlı değil. İlgili olabilecek maddeler: " + ", ".join(
+                f"{_loaded_laws().get(law, law)} {number}" for law, number, _ in found)
+        else:
+            talk = "\n".join(f"{item['role']}: {item['content']}" for item in history[-6:])
+            try:
+                with st.spinner("Cevap hazırlanıyor..."):
+                    reply = llm.analyze_text(CHAT_PROMPT, build_prompt(talk, found))
+                report = verify_answer_citations(reply, found, LAW_NAMES)
+                if report.unverified_count or report.unsupported_quotes:
+                    reply += "\n\n**Dikkat:** Bazı atıflar kaynaklarla eşleşmedi; kontrol edin."
+            except AIProviderError:
+                reply = "Yapay zekâ cevabı alınamadı. Biraz sonra tekrar deneyin."
+        history.append({"role": "assistant", "content": reply})
+    with box:
+        for item in history:
+            with st.chat_message(item["role"]):
+                st.markdown(item["content"])
+        if history:
+            st.download_button(
+                "Son cevabı Word olarak indir",
+                build_docx("TASLAK", "Hukuki Asistan", [("METİN", history[-1]["content"])], ""),
+                file_name="taslak.docx", mime=_DOCX)
 
 
 def _render_templates() -> None:
