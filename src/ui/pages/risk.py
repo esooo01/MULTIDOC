@@ -8,7 +8,7 @@ from html import escape
 import streamlit as st
 
 from src.risk.scorer import POINTS, decide
-from src.services.comparison_service import MAX_DOCUMENTS, MIN_DOCUMENTS
+from src.services.comparison_service import MAX_DOCUMENTS
 from src.services.container import ApplicationContainer
 from src.ui.charts import build_risk_distribution_figure, build_risk_gauge_figure, risk_color
 from src.ui.templates import select_template
@@ -24,22 +24,25 @@ def render_risk_page(container: ApplicationContainer) -> None:
     )
 
     records = {r.id: r for r in container.document_repo.list_all(limit=500)}
-    if len(records) < MIN_DOCUMENTS:
+    if not records:
         render_empty_state(
-            "Analiz için en az iki belge gerekli", "Belge Yükleme sayfasından belge kaydedin."
+            "Analiz için en az bir belge gerekli", "Belge Yükleme sayfasından belge kaydedin."
         )
         return
 
     selected = st.multiselect(
-        "Analiz edilecek (birbiriyle ilişkili) belgeler",
+        "Analiz edilecek belge veya belgeler",
         options=list(records),
         format_func=lambda key: f"{document_label(records[key])}",
         max_selections=MAX_DOCUMENTS,
         key="risk_selected",
     )
     template = select_template(container, "risk_template")
-    if st.button("Riski Hesapla", type="primary", disabled=len(selected) < MIN_DOCUMENTS):
+    if st.button("Riski Hesapla", type="primary", disabled=not selected):
         st.session_state["risk_result"] = ((selected, template), container.risk_service.analyze(selected, template))
+
+    if len(selected) == 1:
+        st.caption("Tek belgede belgeler arası çelişki kontrolü yapılamaz.")
 
     saved = st.session_state.get("risk_result")
     if not saved or saved[0] != (selected, template):
