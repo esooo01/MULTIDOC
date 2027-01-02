@@ -9,6 +9,7 @@ import streamlit as st
 from src.ai.providers import build_llm_provider
 from src.core.exceptions import AIProviderError
 from src.legal.assistant import (
+    smart_search,
     CASE_TYPES, CORPUS_DB, PROJECT_ROOT, SYSTEM_PROMPT, build_docx, build_prompt,
     missing_laws, search,
 )
@@ -84,7 +85,7 @@ def _render_question(container: ApplicationContainer) -> None:
     question = st.text_input("Sorunuz", placeholder="Deneme süresi en fazla kaç ay olabilir?")
     if not st.button("Ara", type="primary") or not question.strip():
         return
-    found = search(question)
+    found = smart_search(question, build_llm_provider(container.config))
     for law in missing_laws(question):
         st.warning(f"Bu konu {LAW_NAMES[law]} kapsamında; bu kanun henüz sisteme eklenmedi.")
     if not found:
@@ -147,8 +148,10 @@ def _render_chat(container: ApplicationContainer) -> None:
     if message:
         history.append({"role": "user", "content": message})
         asked = [item["content"] for item in history if item["role"] == "user"]
-        found = search(message) or search(" ".join(asked[-3:]))
         llm = build_llm_provider(container.config)
+        with st.spinner("Maddeler aranıyor..."):
+            query = message if len(message.split()) > 4 else " ".join(asked[-3:])
+            found = smart_search(query, llm)
         if not found:
             reply = "İlgili madde bulunamadı. Olayı farklı kelimelerle anlatır mısınız?"
         elif not llm.is_available:

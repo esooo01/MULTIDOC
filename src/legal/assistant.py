@@ -173,3 +173,41 @@ def build_docx(title: str, heading: str, sections: list[tuple[str, str]], signer
     buffer = BytesIO()
     document.save(buffer)
     return buffer.getvalue()
+
+
+REWRITE_PROMPT = (
+    "Günlük dildeki hukuki soruyu Türk mevzuatında aramaya hazırla. Cevap verme. "
+    "En fazla 6 satır yaz. İlgili olabilecek her madde için 'MADDE kanun_no madde_no' "
+    "(ör. MADDE 6098 344). Ardından kanun dilindeki kısa arama ifadeleri için "
+    "'ARA ifade' (ör. ARA kira bedeli yenilenen kira dönemi). Başka bir şey yazma."
+)
+
+
+def smart_search(question: str, llm, limit: int = 8) -> list[tuple[str, str, str]]:
+    """Yapay zekâ soruyu kanun diline çevirir; maddeler yine yalnızca yerel kaynaktan okunur."""
+    base = search(question, limit=limit)
+    if not question.strip() or llm is None or not llm.is_available:
+        return base
+    try:
+        plan = llm.analyze_text(REWRITE_PROMPT, question)
+    except Exception:  # yapay zekâ yanıt vermezse kelime araması yeterli olsun
+        return base
+
+    suggested: list[tuple[str, str, str]] = []
+    with sqlite3.connect(CORPUS_DB) as conn:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='law_articles'").fetchone():
+            for law, number in re.findall(r"MADDE\s+(\d+)\s+(\d+)", plan)[:6]:
+                row = conn.execute(
+                    "SELECT article_no, article_text FROM law_articles "
+                    "WHERE law_no=? AND lower(article_no)=?", (law, f"madde {number}")
+                ).fetchone()
+                if row:
+                    suggested.append((law, row[0], row[1]))
+    rewritten = [row for phrase in re.findall(r"(?m)^\W*ARA\s+(.+)$", plan)[:3]
+                 for row in search(phrase, limit=3)]
+
+    pinned = base if topic_articles(question) else []
+    unique: dict[tuple[str, str], tuple[str, str, str]] = {}
+    for row in pinned + suggested + rewritten + base:
+        unique.setdefault((row[0], re.sub(r"\s+", "", row[1]).casefold()), row)
+    return list(unique.values())[:limit]
