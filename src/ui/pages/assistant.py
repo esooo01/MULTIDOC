@@ -7,6 +7,7 @@ import sqlite3
 import streamlit as st
 
 from src.ai.providers import build_llm_provider
+from src.ai.web_search import web_answer
 from src.core.exceptions import AIProviderError
 from src.legal.assistant import (
     smart_search,
@@ -133,10 +134,28 @@ def _render_question(container: ApplicationContainer) -> None:
             st.text(text)
 
 
+NO_SOURCE = "KAYNAK_YOK"
 CHAT_PROMPT = SYSTEM_PROMPT + (
-    " Kullanıcı bir olay anlatıyorsa ve bilgi eksikse, önce en fazla üç kısa soru sor."
-    " Yeterli bilgi olunca istenirse yazı taslağı hazırla; bilmediğin bilgileri [...] bırak."
+    " Kullanıcı bir olay anlatıyorsa ve bilgi eksikse, en fazla üç kısa soru sor."
+    " İstenirse yazı taslağı hazırla; bilmediğin bilgileri [...] bırak."
+    f" Maddeler son soruyu cevaplamıyorsa yalnızca {NO_SOURCE} yaz."
 )
+GENERAL_PROMPT = (
+    "Türkçe, sade ve kısa cevap ver. Bu genel bilgidir: madde numarası, güncel tutar, "
+    "oran veya mahkeme kararı verme; emin olmadığını söyle."
+)
+
+
+def _outside_sources(container, llm, talk: str) -> tuple[str, str]:
+    """Kanunlarda cevap yoksa internet araştırması, o da olmazsa etiketli genel bilgi."""
+    result = web_answer(container.config, talk)
+    if result:
+        text, sources, widget = result
+        links = "\n".join(f"- [{title}]({url})" for title, url in sources)
+        return (f"**İnternet araştırması (kanun metni değildir):**\n\n{text}\n\n"
+                f"**Kaynaklar:**\n{links}"), widget
+    text = llm.analyze_text(GENERAL_PROMPT, talk)
+    return f"**Genel bilgi (araştırma yapılamadı, kaynakla doğrulanmadı):**\n\n{text}", ""
 
 
 def _render_chat(container: ApplicationContainer) -> None:
@@ -152,26 +171,30 @@ def _render_chat(container: ApplicationContainer) -> None:
         with st.spinner("Maddeler aranıyor..."):
             query = message if len(message.split()) > 4 else " ".join(asked[-3:])
             found = smart_search(query, llm)
-        if not found:
-            reply = "İlgili madde bulunamadı. Olayı farklı kelimelerle anlatır mısınız?"
-        elif not llm.is_available:
-            reply = "Yapay zekâ bağlı değil. İlgili olabilecek maddeler: " + ", ".join(
-                f"{_loaded_laws().get(law, law)} {number}" for law, number, _ in found)
+        widget = ""
+        if not llm.is_available:
+            reply = "Yapay zekâ bağlı değil. İlgili olabilecek maddeler: " + (", ".join(
+                f"{_loaded_laws().get(law, law)} {number}" for law, number, _ in found) or "bulunamadı")
         else:
             talk = "\n".join(f"{item['role']}: {item['content']}" for item in history[-6:])
             try:
                 with st.spinner("Cevap hazırlanıyor..."):
-                    reply = llm.analyze_text(CHAT_PROMPT, build_prompt(talk, found))
+                    reply = llm.analyze_text(CHAT_PROMPT, build_prompt(talk, found)) if found else NO_SOURCE
+                    if NO_SOURCE in reply:
+                        reply, widget = _outside_sources(container, llm, talk)
+                        found = []
                 report = verify_answer_citations(reply, found, LAW_NAMES)
-                if report.unverified_count or report.unsupported_quotes:
+                if found and (report.unverified_count or report.unsupported_quotes):
                     reply += "\n\n**Dikkat:** Bazı atıflar kaynaklarla eşleşmedi; kontrol edin."
             except AIProviderError:
                 reply = "Yapay zekâ cevabı alınamadı. Biraz sonra tekrar deneyin."
-        history.append({"role": "assistant", "content": reply})
+        history.append({"role": "assistant", "content": reply, "widget": widget})
     with box:
         for item in history:
             with st.chat_message(item["role"]):
                 st.markdown(item["content"])
+                if item.get("widget"):  # Google'ın arama önerisi gösterimi zorunlu
+                    st.html(item["widget"])
         if history:
             st.download_button(
                 "Son cevabı Word olarak indir",
