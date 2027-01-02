@@ -19,7 +19,7 @@ from src.ui.pages.graph import render_graph_page
 from src.ui.pages.reports import render_reports_page
 from src.ui.pages.risk import render_risk_page
 from src.ui.pages.legal import render_legal_page
-from src.ui.pages.assistant import render_assistant_page
+from src.ui.pages.assistant import render_assistant_page, render_writing_page
 from src.ui.pages.multi_analysis import render_multi_analysis_page
 from src.ui.pages.version_diff import render_version_diff_page
 from src.ui.sidebar import render_sidebar
@@ -55,6 +55,8 @@ def run_ui(container: ApplicationContainer) -> None:
                 render_risk_page(container)
             elif active_page == "legal":
                 render_legal_page(container)
+            elif active_page == "writing":
+                render_writing_page()
             elif active_page == "assistant":
                 render_assistant_page(container)
             elif active_page == "graph":

@@ -11,6 +11,34 @@ from src.ui.components import render_html
 from src.ui.constants import APP_BRAND_NAME, LOGO_SVG, NAV_ITEMS
 
 
+# (grup başlığı veya None = doğrudan düğme, sayfalar) sırasıyla
+_MENU = (
+    (None, ("dashboard", "upload", "archive")),
+    ("Belge Analizi", ("multi_analysis", "inconsistency", "risk", "version_diff")),
+    (None, ("graph", "legal", "assistant", "writing")),
+    ("Raporlar ve Ayarlar", ("reports", "settings")),
+)
+_MENU_CSS = """<style>
+[data-testid="stSidebar"] [data-testid="stExpander"] details {background: transparent; border-color: rgba(255,255,255,.14);}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary,
+[data-testid="stSidebar"] [data-testid="stExpander"] summary:hover {color: #E2E8F0; background: transparent;}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary p,
+[data-testid="stSidebar"] [data-testid="stExpander"] summary svg {color: #E2E8F0; fill: #E2E8F0;}
+</style>"""
+
+
+def _nav_button(item) -> None:
+    is_active = st.session_state["active_page"] == item.key
+    if st.button(
+        f"{item.icon}  {item.label}",
+        key=f"nav_{item.key}",
+        type="primary" if is_active else "secondary",
+        width="stretch",
+    ) and not is_active:
+        st.session_state["active_page"] = item.key
+        st.rerun()
+
+
 def render_sidebar(health: SystemHealthReport) -> str:
     """Sol navigasyon menüsünü çizer ve seçili sayfa anahtarını döndürür."""
     if "active_page" not in st.session_state:
@@ -27,26 +55,17 @@ def render_sidebar(health: SystemHealthReport) -> str:
             f'</div>'
         )
 
-        current_group: str | None = None
-        for item in NAV_ITEMS:
-            if item.group != current_group:
-                current_group = item.group
-                st.markdown(
-                    f'<div class="md-nav-group">{html.escape(current_group)}</div>',
-                    unsafe_allow_html=True,
-                )
-
-            is_active = st.session_state["active_page"] == item.key
-            button_label = f"{item.icon}  {item.label}"
-            if st.button(
-                button_label,
-                key=f"nav_{item.key}",
-                type="primary" if is_active else "secondary",
-                width="stretch",
-            ):
-                if not is_active:
-                    st.session_state["active_page"] = item.key
-                    st.rerun()
+        render_html(_MENU_CSS)
+        items = {item.key: item for item in NAV_ITEMS}
+        for title, keys in _MENU:
+            if title is None:
+                for key in keys:
+                    _nav_button(items[key])
+                continue
+            # Açık sayfa hangi gruptaysa o grup açık gelir.
+            with st.expander(title, expanded=st.session_state["active_page"] in keys):
+                for key in keys:
+                    _nav_button(items[key])
 
         st.toggle("Gece modu", key="dark_mode")
 

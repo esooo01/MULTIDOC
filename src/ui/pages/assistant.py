@@ -26,22 +26,33 @@ _DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document
 
 def render_assistant_page(container: ApplicationContainer) -> None:
     render_page_header(
-        title="Hukuki Asistan",
-        description="Kanun maddelerinde arama yapar ve yazışma taslağı hazırlar.",
+        title="Hukuki Sohbet",
+        description="Sorunuzu kanun maddelerinde ve gerekirse internette araştırır.",
         badge_text="Deneme Sürümü",
         badge_tone="amber",
     )
     st.warning(
         "Deneme sürümüdür, gerçek kişisel belge veya bilgi girmeyin. Sonuçlar hukuki görüş değildir."
     )
-    chat, ask, write = st.tabs(["Sohbet", "Mevzuata Soru Sor", "Yazışma Hazırla"])
+    chat, ask = st.tabs(["Sohbet", "Mevzuata Soru Sor"])
     with chat:
         _render_chat(container)
     with ask:
         _render_question(container)
-    with write:
-        _render_templates()
     _render_coverage()
+
+
+def render_writing_page() -> None:
+    render_page_header(
+        title="Yazışma Hazırlama",
+        description="Dilekçe, ihtarname ve resmî yazı taslağı hazırlar.",
+        badge_text="Deneme Sürümü",
+        badge_tone="amber",
+    )
+    st.warning(
+        "Deneme sürümüdür, gerçek kişisel bilgi girmeyin. Taslaklar hukuki görüş değildir."
+    )
+    _render_templates()
 
 
 def _loaded_laws() -> dict[str, str]:

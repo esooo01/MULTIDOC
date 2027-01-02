@@ -21,3 +21,11 @@ def test_unavailable_search_returns_none(monkeypatch):
 
     monkeypatch.setattr(web_search.requests, "post", fail)
     assert web_search.web_answer(CONFIG, "soru") is None
+
+
+def test_every_page_is_in_menu_once():
+    from src.ui.constants import NAV_ITEMS
+    from src.ui.sidebar import _MENU
+
+    keys = [key for _, group in _MENU for key in group]
+    assert sorted(keys) == sorted(item.key for item in NAV_ITEMS)
