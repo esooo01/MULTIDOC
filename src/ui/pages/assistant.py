@@ -141,8 +141,13 @@ CHAT_PROMPT = SYSTEM_PROMPT + (
     f" Maddeler son soruyu cevaplamıyorsa yalnızca {NO_SOURCE} yaz."
 )
 GENERAL_PROMPT = (
-    "Türkçe, sade ve kısa cevap ver. Bu genel bilgidir: madde numarası, güncel tutar, "
-    "oran veya mahkeme kararı verme; emin olmadığını söyle."
+    "Yardımsever bir hukuk bilgi asistanısın. Türkçe, sade ve işe yarar cevap ver. "
+    "Yalnızca 'bilmiyorum' veya 'resmî siteye bakın' deyip bırakma: bildiğin çerçeveyi, "
+    "kişinin atabileceği adımları, gerekli belgeleri ve başvurulacak yeri anlat. "
+    "Güncel olmayabilecek bir tutar veya oran verirsen hangi yıla ait olduğunu yaz ve "
+    "değişmiş olabileceğini söyle. Bilmediğin rakamı, madde numarasını veya mahkeme "
+    "kararını uydurma. Kanun metni veya hukuki görüş gibi sunma. Sonunda bilginin "
+    "nereden doğrulanacağını yaz."
 )
 
 
@@ -155,7 +160,7 @@ def _outside_sources(container, llm, talk: str) -> tuple[str, str]:
         return (f"**İnternet araştırması (kanun metni değildir):**\n\n{text}\n\n"
                 f"**Kaynaklar:**\n{links}"), widget
     text = llm.analyze_text(GENERAL_PROMPT, talk)
-    return f"**Genel bilgi (araştırma yapılamadı, kaynakla doğrulanmadı):**\n\n{text}", ""
+    return f"**Genel bilgi (yapay zekâ, kaynakla doğrulanmadı):**\n\n{text}", ""
 
 
 def _render_chat(container: ApplicationContainer) -> None:
