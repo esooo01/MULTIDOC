@@ -21,6 +21,7 @@ TOPICS: tuple[tuple[tuple[str, ...], tuple[tuple[str, int], ...]], ...] = (
     (("kira", "öde(me|mez|mi|yem)|temerrüt|gecik|borcu"), (("6098", 315),)),
     (("kira|ev sahibi", "tahliye|(evden|kiracı).*(çıkar|boşalt)"),
      (("6098", 350), ("6098", 352), ("6098", 347))),
+    (("kira|ev sahibi|kiracı", r"\bzam(?!an)|artış|art[ıi]r|arttır|yüksel"), (("6098", 344),)),
     (("ayıplı|arızalı|bozuk çık|kusurlu (mal|ürün)",),
      (("6502", 11), ("6502", 8), ("6502", 10), ("6502", 12))),
     (("cayma|internetten.*iade|mesafeli",), (("6502", 48),)),
