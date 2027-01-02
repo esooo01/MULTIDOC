@@ -140,6 +140,9 @@ def import_law_pdf(db_path: Path, pdf_path: Path, law_no: str) -> ImportResult:
         raise ValueError(f"Tanımlanmamış kanun numarası: {law_no}")
     raw_text = extract_pdf_text(pdf_path)
     articles = split_articles(law_no, raw_text)
+    if law_no == "1475":  # yalnız 14. madde (kıdem tazminatı) yürürlükte
+        articles = [a for a in articles if a.article_no.split()[-1] == "14"
+                    and a.article_no.lower().startswith("madde")]
     if not articles:
         raise ValueError(f"PDF içinden madde başlıkları çıkarılamadı: {pdf_path.name}")
     digest = hashlib.sha256(raw_text.encode("utf-8")).hexdigest()
